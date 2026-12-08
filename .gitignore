@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 中国医械法规库_*.html
 *.bak_*
+.cf-tools/
+cf-deploy/

@@ -400,6 +400,65 @@ def extract_items(html: str, base_url: str, keywords: list[str]) -> list[Item]:
 
 
 # --------------------------------------------------------------------------
+# 站点专用解析 —— 表格型处罚公示，通用 <a> 标题规则抓不到
+# --------------------------------------------------------------------------
+JIANGSU_XZCF_RX = re.compile(
+    r"zwpt\.da\.jiangsu\.gov\.cn/datacenter/dc/sgslist/(?:[0-9a-f]{32})?/?",
+    re.I,
+)
+
+
+def _parse_jiangsu_penalty_table(html: str, base_url: str, keywords: list[str]) -> list[Item]:
+    """江苏药监局『行政处罚公示』：表格列为 相对人｜处罚名称｜日期｜机关。"""
+    items: list[Item] = []
+    body = re.search(r"(?is)<table[^>]*id=[\"']result[\"'].*?<tbody>(.*?)</tbody>", html)
+    if not body:
+        return items
+    for row in re.findall(r"(?is)<tr[^>]*>(.*?)</tr>", body.group(1)):
+        cells = [html_to_text(c) for c in re.findall(r"(?is)<td[^>]*>(.*?)</td>", row)]
+        link = re.search(r"(?is)<a[^>]+href=[\"']([^\"']+)[\"']", row)
+        if len(cells) < 3 or not link:
+            continue
+        url = abs_url(link.group(1), base_url)
+        if not url:
+            continue
+        title = f"{cells[0]}：{cells[1]}" if cells[1] else cells[0]
+        item = Item(title=title, detail_url=url, date=parse_date(cells[2]))
+        item.matched_keywords = matched_keywords(title + " " + " ".join(cells), keywords)
+        # 该栏目本身就是行政处罚公示，每一行即一条处罚决定记录。
+        # 处罚名称常被站点截断成「…」，单靠标题关键词会漏判，故以栏目性质兜底。
+        item.hit_types = hit_types(title + " " + " ".join(cells)) or ["行政处罚"]
+        items.append(item)
+    return items
+
+
+def extract_items_special(html: str, base_url: str, keywords: list[str],
+                          fetch_page=None, max_pages: int = 3) -> list[Item]:
+    """站点专用解析入口；未配置的站点走通用 extract_items。"""
+    if not JIANGSU_XZCF_RX.search(base_url):
+        return extract_items(html, base_url, keywords)
+
+    clean = base_url.split("?")[0]
+    items = _parse_jiangsu_penalty_table(html, base_url, keywords)
+    if fetch_page:
+        for page in range(2, max_pages + 1):
+            try:
+                extra_html, final = fetch_page(f"{clean}?pageNo={page}")
+            except FetchError:
+                break
+            items.extend(_parse_jiangsu_penalty_table(extra_html, final or clean, keywords))
+
+    seen: set[str] = set()
+    unique: list[Item] = []
+    for it in items:
+        if it.item_id in seen:
+            continue
+        seen.add(it.item_id)
+        unique.append(it)
+    return unique
+
+
+# --------------------------------------------------------------------------
 # 抓取
 # --------------------------------------------------------------------------
 class FetchError(Exception):
@@ -705,7 +764,10 @@ def watch(targets: list[Target], days: int, timeout: int, use_proxy: bool,
         old_hash = hf.read_text(encoding="utf-8").strip() if hf.exists() else ""
         r.page_changed = old_hash != page_hash
 
-        items = extract_items(html, final_url or t.url, t.keywords)
+        items = extract_items_special(
+            html, final_url or t.url, t.keywords,
+            fetch_page=lambda u: fetch(u, timeout=timeout, proxy=proxy),
+        )
         r.link_count = len(items)
 
         # 判断页面是否真的解析出了"公告列表"
