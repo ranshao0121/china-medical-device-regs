@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>中国医械法规库___UPDATED__</title>
+<title>法规库</title>
 <style>
 :root{
   --bg:#f5f7fa; --card:#fff; --ink:#0f1e35; --muted:#6b7a90; --line:#e2e8f1;
@@ -37,6 +37,15 @@ select{padding:7px 10px;border:1px solid var(--line);border-radius:8px;font-size
 .tab.on{background:var(--brand);color:#fff;font-weight:600}
 .tcnt{font-size:11px;background:var(--bg);border-radius:10px;padding:1px 6px;color:var(--muted);font-weight:400}
 .tab.on .tcnt{background:rgba(255,255,255,.26);color:#fff}
+/* 领域切换（医疗器械 / 生物制品）：在板块 tab 之上，用胶囊形区分 */
+.domrow{display:flex;gap:6px;align-items:center}
+.domtab{border:1.5px solid var(--line);background:#fff;border-radius:16px;padding:4px 14px;
+  font-size:12.5px;cursor:pointer;color:var(--muted-foreground);font-family:inherit;white-space:nowrap;
+  display:flex;align-items:center;gap:5px}
+.domtab:hover{border-color:var(--brand);color:var(--brand)}
+.domtab.on{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:600}
+.domtab .dcnt{font-size:10.5px;background:rgba(127,127,127,.14);border-radius:10px;padding:0 5px}
+.domtab.on .dcnt{background:rgba(255,255,255,.26)}
 .quick{display:inline-flex;gap:6px}
 .qbtn{border:1px solid var(--line);background:#fff;border-radius:8px;padding:7px 11px;font-size:12.5px;
   cursor:pointer;color:var(--ink);white-space:nowrap}
@@ -173,7 +182,11 @@ main::-webkit-scrollbar-track{background:transparent}
 <body>
 <header>
   <div class="hd" id="hd">
-    <h1>中国医械法规库</h1>
+    <h1>法规库</h1>
+    <div class="domrow" id="domrow">
+      <button class="domtab on" data-domain="device">医疗器械<span class="dcnt" id="dcDevice">__TOTAL__</span></button>
+      <button class="domtab" data-domain="bio">生物制品<span class="dcnt" id="dcBio">0</span></button>
+    </div>
     <nav class="tabs" id="tabs">
       <button class="tab on" data-grp="law">法规<span class="tcnt">__LAW_N__</span></button>
       <button class="tab" data-grp="draft">征求意见稿<span class="tcnt">__DRAFT_N__</span></button>
@@ -218,7 +231,8 @@ main::-webkit-scrollbar-track{background:transparent}
 
     <div class="panel" id="scenePanel">
       <div class="ptitle">主题</div>
-      <div id="scenebox">__SCENES__</div>
+      <div id="scenebox" data-domain="device">__SCENES__</div>
+      <div id="bioScenebox" data-domain="bio" hidden>__BIO_SCENES__</div>
       <button class="scenemore" id="sceneMore" hidden>展开全部</button>
     </div>
   </aside>
@@ -238,8 +252,8 @@ main::-webkit-scrollbar-track{background:transparent}
   ⑤ 来源：点「江苏」= 国家规定 + 江苏省局的细则（一起看才完整，省局文件都是国家规定的落地版）；点「国家局」= 只看国家层面；点「全部」= 所有文件。
       <div class="credit">
         <div class="cr-text">
-          <div class="cr-line">本技能 china-medical-device-regs 由 <b>#公众号：医械研发</b> 原创并维护，数据取自国家药监局、器审中心（CMDE）</div>
-          <div class="cr-line">等公开栏目，仅供检索参考，正式引用请以官方原文为准；</div>
+          <div class="cr-line">本技能 china-medical-device-regs 由 <b>#公众号：医械研发</b> 原创，当前版本由 <b>#公众号：RA-Li</b> 修改后重新发布，数据取自国家药监局、器审中心（CMDE）、药审中心（CDE）</div>
+          <div class="cr-line">等公开栏目，覆盖医疗器械与生物制品，仅供检索参考，正式引用请以官方原文为准；</div>
           <div class="cr-line">如与官方发布不一致，一律以官方为准。</div>
         </div>
         <div class="cr-qr"><img src="__QRCODE__" alt="公众号：医械研发"><div class="cr-qr-tip">扫码关注</div></div>
@@ -250,7 +264,7 @@ main::-webkit-scrollbar-track{background:transparent}
 <script>
 const DATA = __DATA__;
 const PAGE = 50;
-let state = {q:"", terms:[], autoSplit:false, mode:"", grp:"law", level:"", nt:"", scene:"", src:"", incNat:true, year:"", onlyValid:false, onlyFav:false, onlySeen:false, page:1, filtered:[]};
+let state = {q:"", terms:[], autoSplit:false, mode:"", domain:"device", grp:"law", level:"", nt:"", scene:"", src:"", incNat:true, year:"", onlyValid:false, onlyFav:false, onlySeen:false, page:1, filtered:[]};
 
 // ---------- 收藏（存在本机浏览器里，不上传）----------
 const FAV_KEY = "mdregs_fav_v1";
@@ -430,6 +444,7 @@ function apply(){
     if(state.onlySeen && !seen.some(x => x.u === r.u)) return false;
     if(state.onlyValid && r.st !== "现行") return false;
     if(state.mode === "NEW" && (r.d || "") < RECENT) return false;
+    if((r.dm || "device") !== state.domain) return false;
     if(r.grp !== state.grp) return false;
     if(state.grp === "notice"){ if(state.nt && r.lv !== state.nt) return false; }
     else if(state.level && r.lv !== state.level) return false;
@@ -470,7 +485,9 @@ function apply(){
 // ---------- 面包屑：每个条件一个可点掉的标签 ----------
 // 来源/主题的数字跟着当前板块走（否则会出现"按钮说 5、结果 3"）
 function updateCounts(){
-  const inGrp = DATA.filter(r => r.grp === state.grp);
+  const inGrp = DATA.filter(r => r.grp === state.grp && (r.dm || "device") === state.domain);
+  const cntAll = document.getElementById("cntAll");
+  if(cntAll) cntAll.textContent = inGrp.length;
   document.querySelectorAll(".srcchip").forEach(b => {
     const v = b.dataset.src;
     let n;
@@ -482,10 +499,13 @@ function updateCounts(){
     // 当前板块里没这个省的，按钮藏起来（免得看到一排 0）
     if(v !== "" && v !== "国家") b.style.display = n > 0 ? "" : "none";
   });
-  document.querySelectorAll(".scene").forEach(b => {
-    const t = b.dataset.topic;
-    const c = b.querySelector(".cnt");
-    if(c) c.textContent = inGrp.filter(r => (r.sc || []).includes(t)).length;
+  [["#scenebox","device"],["#bioScenebox","bio"]].forEach(([sel,dm]) => {
+    const inDom = DATA.filter(r => r.grp === state.grp && (r.dm || "device") === dm);
+    document.querySelectorAll(sel + " .scene").forEach(b => {
+      const t = b.dataset.topic;
+      const c = b.querySelector(".cnt");
+      if(c) c.textContent = inDom.filter(r => (r.sc || []).includes(t)).length;
+    });
   });
 }
 
@@ -694,6 +714,36 @@ function syncPanels(){
   document.getElementById("draftTip").hidden = g !== "draft";
 }
 
+// 领域切换：医疗器械(device) / 生物制品(bio)
+function syncDomainUI(){
+  document.querySelectorAll(".domtab").forEach(b =>
+    b.classList.toggle("on", b.dataset.domain === state.domain));
+  const isBio = state.domain === "bio";
+  document.getElementById("scenebox").hidden = isBio;
+  document.getElementById("bioScenebox").hidden = !isBio;
+  // 板块 tab 计数跟着领域走；生物制品暂无监管动态，计数为 0
+  const inDom = DATA.filter(r => (r.dm || "device") === state.domain);
+  ["law","draft","notice"].forEach(g => {
+    const el = document.querySelector('.tab[data-grp="' + g + '"] .tcnt');
+    if(el) el.textContent = inDom.filter(r => r.grp === g).length;
+  });
+  document.getElementById("dcDevice").textContent = DATA.filter(r => (r.dm || "device") === "device").length;
+  document.getElementById("dcBio").textContent = DATA.filter(r => (r.dm || "device") === "bio").length;
+}
+document.querySelectorAll(".domtab").forEach(b => b.addEventListener("click", () => {
+  if(b.dataset.domain === state.domain) return;
+  state.domain = b.dataset.domain;
+  // 切领域清掉专属条件，避免残留导致空结果
+  state.scene = ""; state.level = ""; state.nt = ""; state.src = "";
+  document.querySelectorAll(".scene").forEach(x => x.classList.remove("on"));
+  document.querySelectorAll(".nav-item[data-lv]").forEach(x => x.classList.toggle("active", x.dataset.lv === ""));
+  document.querySelectorAll(".nav-item[data-nt]").forEach(x => x.classList.toggle("active", x.dataset.nt === ""));
+  document.querySelectorAll(".srcchip").forEach(x => x.classList.toggle("on", x.dataset.src === ""));
+  syncDomainUI();
+  foldScenes();
+  apply();
+}));
+
 document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () => {
   if(t.dataset.grp === state.grp) return;
   document.querySelectorAll(".tab").forEach(x => x.classList.remove("on"));
@@ -760,10 +810,10 @@ document.getElementById("seenBtn").addEventListener("click", () => {
   apply();
 });
 
-// 主题默认只露前 6 个，其余折叠
+// 主题默认只露前 6 个，其余折叠（按当前领域的面板）
+function activeSceneBox(){ return document.getElementById(state.domain === "bio" ? "bioScenebox" : "scenebox"); }
 function foldScenes(){
-  const box = document.getElementById("scenebox");
-  const btns = [...box.querySelectorAll(".scene")];
+  const btns = [...activeSceneBox().querySelectorAll(".scene")];
   const SHOW = 6;
   const more = document.getElementById("sceneMore");
   btns.forEach((b, i) => { b.style.display = i >= SHOW ? "none" : ""; });
@@ -774,8 +824,7 @@ function foldScenes(){
 function initSceneFold(){
   const more = document.getElementById("sceneMore");
   more.addEventListener("click", () => {
-    const box = document.getElementById("scenebox");
-    const btns = [...box.querySelectorAll(".scene")];
+    const btns = [...activeSceneBox().querySelectorAll(".scene")];
     const SHOW = 6;
     const open = more.dataset.open === "1";
     btns.forEach((b, i) => { if(i >= SHOW) b.style.display = open ? "none" : ""; });
@@ -786,9 +835,9 @@ function initSceneFold(){
 }
 initSceneFold();
 
-$("#cntAll").textContent = DATA.filter(r => r.grp === "law").length;
 document.getElementById("ntAll").textContent = DATA.filter(r => r.grp === "notice").length;
 syncPanels();
+syncDomainUI();
 apply();
 </script>
 </body>

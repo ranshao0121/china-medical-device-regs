@@ -215,8 +215,27 @@ SCENE = OrderedDict([
 ])
 
 
-def topics_of(t):
-    return [k for k, p in SCENE.items() if re.search(p, t)]
+# 生物制品专属主题：按使用者要办的事打标签（疫苗/血液制品/细胞基因治疗等）
+BIO_SCENE = OrderedDict([
+    ("疫苗", r"疫苗|预防用生物制品|免疫规划|预防接种|接种|菌苗|类毒素"),
+    ("血液制品", r"血液制品|白蛋白|免疫球蛋白|凝血因子|人血|血浆|组分"),
+    ("细胞与基因治疗", r"细胞治疗|基因治疗|CAR.?T|干细胞|免疫细胞|载体|基因修饰|溶瘤"),
+    ("抗体与重组蛋白", r"单克隆抗体|单抗|生物类似药|重组|蛋白药物|多肽|胰岛素|干扰素|"
+                       r"促红素|生长激素|集落刺激因子|白细胞介素|融合蛋白|ADC"),
+    ("注册与分类", r"注册|分类|申报|受理|审评审批|上市许可|临床试验申请|备案"),
+    ("生产与质量", r"生产|GMP|质量管理体系|洁净|工艺|验证|批签发|检定|放行|厂房|设施"),
+    ("临床与评价", r"临床|试验|GCP|非临床|药理|毒理|药代|安全|有效性|评价"),
+    ("变更与上市后", r"变更|上市后|再评价|补充申请|延续|召回|不良反应|监测|追溯"),
+    ("说明书与标签", r"说明书|标签|包装|标识|命名"),
+    ("检验与标准", r"检验|检测|检定|标准|规程|药典|质量要求"),
+    ("进口与境外", r"进口|境外|国际|ICH|出口"),
+    ("政策法规", r"办法|规定|条例|规范|指导原则|管理|监管|通告|公告"),
+])
+
+
+def topics_of(t, domain="device"):
+    scene = BIO_SCENE if domain == "bio" else SCENE
+    return [k for k, p in scene.items() if re.search(p, t)]
 
 
 # 标准类公告剔除，但保留标准管理规章
@@ -359,6 +378,7 @@ def load_notice():
             "date": d,
             "docno": "",
             "url": r.get("DetailUrl", "").strip(),
+            "domain": "device",
             "col": "notice_" + hit,
             "col_name": "监管动态-" + label,
             "level": label,
@@ -412,13 +432,15 @@ def load(src):
         r = json.loads(line)
         if not is_device_like(r):
             continue
+        # 领域标记：优先用抓取时写入的 domain，缺省按栏目 key 兜底
+        r["domain"] = r.get("domain") or ("bio" if "bio" in (r.get("col") or "") else "device")
         if not r.get("date"):
             r["date"] = date_from_url(r.get("url", ""))
         r["utitle"] = clean(r["title"])
         r["status"] = status_of(r["title"])
         r["org"] = org_of(r)
         r["dtype"] = dtype_of(r)
-        r["topics"] = topics_of(r["title"])
+        r["topics"] = topics_of(r["title"], r["domain"])
         r["lv"] = level_of(r)
         r["grp"] = "draft" if r["dtype"] == "征求意见稿" else "law"
         # 抽检结果通告归「监管动态」，不占法规板块
@@ -622,6 +644,7 @@ def build(src, out, tpl_path):
                 "o": r["org"], "y": r["dtype"], "st": r["status"], "lv": r["lv"],
                 "src": r["source"], "pv": r["prov"], "sc": r["topics"], "pr": [],
                 "k": kw_of(r["utitle"]),
+                "dm": r.get("domain", "device"),
                 "grp": r.get("grp", "law")} for r in rows]
     data_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
@@ -647,14 +670,18 @@ def build(src, out, tpl_path):
         for k in _names)
 
     scenes = "".join(
-        f'<button class="scene" data-topic="{k}">{k}<span class="cnt"></span></button>'
+        f'<button class="scene" data-topic="{k}" data-domain="device">{k}<span class="cnt"></span></button>'
         for k in SCENE)
+    bio_scenes = "".join(
+        f'<button class="scene" data-topic="{k}" data-domain="bio">{k}<span class="cnt"></span></button>'
+        for k in BIO_SCENE)
     year_opts = "".join(f'<option value="{y}">{y}</option>' for y in years)
 
     tpl = open(tpl_path, encoding="utf-8").read()
     html = (tpl.replace("__DATA__", data_json)
                .replace("__LEVELS__", levels)
                .replace("__SCENES__", scenes)
+               .replace("__BIO_SCENES__", bio_scenes)
                .replace("__NTYPES__", ntypes)
                .replace("__LAW_N__", str(n_law))
                .replace("__DRAFT_N__", str(n_draft))

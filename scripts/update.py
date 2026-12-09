@@ -113,6 +113,31 @@ COLUMNS = [
     dict(key="ah_gsgg", name="安徽省药监局-公示公告", level="通告", kind="urllib",
          url="https://mpa.ah.gov.cn/zwgz/gsgg/index.html", expect=None,
          device_only=True, exclude_national=True),
+
+    # ---------- 生物制品（domain=bio）----------
+    # CDE 药审中心：站点有瑞数反爬，列表由 JS 调 JSON 接口渲染，
+    # 用无头浏览器打开列表页后再在页面上下文 POST 接口取数（见 crawl_cde）。
+    # 接口返回的 fclass 字段是官方分类（如「生物制品」「化学药,生物制品」），
+    # 按它筛生物制品，比关键词猜准。
+    dict(key="cde_bio_tg", name="药审中心-生物制品发布通告", level="指导原则/通告",
+         kind="cde_api", domain="bio", api="tg", bio_only=True,
+         url="https://www.cde.org.cn/zdyz/listpage/2853510d929253719601db17b8a9fd81",
+         endpoint="/zdyz/getDomesticGuideList", extra="isFbtg=1", expect=None),
+    dict(key="cde_bio_zdyz", name="药审中心-生物制品指导原则", level="指导原则",
+         kind="cde_api", domain="bio", api="zdyz",
+         url="https://www.cde.org.cn/zdyz/listpage/9cd8db3b7530c6fa0c86485e563f93c7",
+         endpoint="/zdyz/getDomesticGuideList", extra="", expect=None),
+    dict(key="cde_bio_zqyj", name="药审中心-生物制品征求意见", level="征求意见",
+         kind="cde_api", domain="bio", api="zqyj", bio_only=True,
+         url="https://www.cde.org.cn/zdyz/listpage/3c49fad55caad7a034c263cfc2b6eb9c",
+         endpoint="/zdyz/getOpinionList", extra="", expect=None),
+    # NMPA 法规文件全站混排（药/妆/械/生物制品），166 页翻不完；
+    # 改用 NMPA 站内搜索按生物制品关键词检索（见 crawl_nmpa_search）
+    dict(key="nmpa_bio_fgwj", name="国家药监局-生物制品法规文件", level="法规/规范性文件",
+         kind="nmpa_search", domain="bio",
+         url="https://www.nmpa.gov.cn/so/s?tab=zcwj&qt=",
+         keywords=["生物制品", "疫苗", "血液制品", "批签发", "单克隆抗体", "细胞治疗", "基因治疗"],
+         expect=None),
 ]
 
 # 已知抓不到的，写在这里免得每次都以为是程序坏了
@@ -129,6 +154,23 @@ KNOWN_FILTERED = {
 
 # 省局栏目混着药品/化妆品/药典，只留器械相关
 DEVICE_RE = re.compile(r"器械|医用|体外诊断|UDI|唯一标识|义齿|植入|敷料|诊断试剂")
+
+# 生物制品关键词（用于 NMPA 全站混排栏目的筛选）
+# 生物制品 = 疫苗、血液制品、重组蛋白/单抗、细胞与基因治疗、微生态、体内诊断试剂等
+BIO_RE = re.compile(
+    r"生物制品|疫苗|血液制品|白蛋白|免疫球蛋白|凝血因子|单克隆抗体|单抗|生物类似药|"
+    r"细胞治疗|基因治疗|CAR.?T|干细胞|免疫细胞|重组(?:蛋白|多肽|人)|胰岛素|干扰素|"
+    r"促红素|生长激素|集落刺激因子|白细胞介素|微生态|益生菌|噬菌体|菌体|"
+    r"批签发|变态反应原|变应原|过敏原|抗毒素|抗血清|免疫原|佐剂|"
+    r"抗体偶联|ADC|融合蛋白|蛋白药物|多肽药物|核酸药物|mRNA|DNA疫苗|"
+    r"人源组织|器官移植|组织工程|脐带血|胎盘|类毒素|菌苗|"
+    r"生物安全|病原微生物|高致病性病原|实验动物|生物样本"
+)
+# 明确不是生物制品的（避免"生物安全"这类泛词把器械/环境类文件误收）
+BIO_EXCLUDE = re.compile(r"医疗器械生物相容性|生物安全性评价|细胞毒性|生物负载")
+
+# CDE 接口返回的 fclass 官方分类里含这个词才算生物制品
+CDE_BIO_CLASS = "生物制品"
 
 # 省局栏目里"转发国家局"的，不收（库里已有国家局原文，收重了没意义）
 NATIONAL_RE = re.compile(r"^(国家药监局|国家食品药品|国家市场监督管理总局|市场监管总局|国务院|"
@@ -416,15 +458,140 @@ STANDARD_TITLE_RE = re.compile(
 
 
 def apply_filters(col, rows):
-    """省局栏目：剔掉转发的国家局文件 + 只留器械相关"""
+    """省局栏目：剔掉转发的国家局文件 + 只留器械相关；生物制品栏目只留生物制品相关"""
     if col.get("exclude_national"):
         rows = [r for r in rows if not NATIONAL_RE.match(r["title"])]
     if col.get("device_only"):
         rows = [r for r in rows if DEVICE_RE.search(r["title"])]
+    if col.get("bio_only"):
+        rows = [r for r in rows if BIO_RE.search(r["title"])
+                and not BIO_EXCLUDE.search(r["title"])]
     if col.get("drop_result"):
         rows = [r for r in rows if not RESULT_ONLY_RE.search(r["title"])
                 and not STANDARD_TITLE_RE.search(r["title"])]
     return rows
+
+
+def crawl_cde(col, known, mode, sess):
+    """CDE 药审中心：有瑞数反爬，列表靠 JS 调 JSON 接口渲染。
+
+    做法：先用浏览器打开列表页过反爬，再在页面上下文里 POST 官方接口取 JSON。
+    接口字段：title / issueDate(YYYYMMDD) / externalLinks(通告详情) 或 zdyzIdCODE
+    （指导原则、征求意见按 id 拼详情页）。fclass 是官方分类，用它筛生物制品。
+    """
+    home = col["url"]
+    # 先加载列表页过瑞数（可能返回 202 空壳，重试到内容就绪）
+    html = ""
+    for _ in range(4):
+        p = sess.fetch(home, timeout=45000)
+        h = p.html_content if hasattr(p, "html_content") else str(p.body)
+        if len(h) > 12000:
+            html = h
+            break
+        time.sleep(1.5)
+    if not html:
+        return [], None, 0, "列表页打不开（瑞数未通过）"
+
+    api = col["api"]
+    box = {}
+
+    def action(page):
+        # 在已过反爬的页面里 POST，继承 cookie；pageNum 递增翻页
+        js = """async (args) => {
+            const [endpoint, extra, pageNum, pageSize] = args;
+            const body = 'pageNum=' + pageNum + '&pageSize=' + pageSize
+                + '&searchTitle=&issueDate1=&issueDate2=&fclass=' + extra;
+            const r = await fetch(endpoint, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+                body: body
+            });
+            return await r.text();
+        }"""
+        try:
+            box["json"] = page.evaluate(js, [col["endpoint"], "&" + col["extra"] if col["extra"] else "", 1, 100])
+        except Exception as e:
+            box["err"] = str(e)[:120]
+
+    for _ in range(4):
+        box.clear()
+        sess.fetch(home, timeout=45000, page_action=action)
+        if box.get("json"):
+            break
+        time.sleep(1)
+    if not box.get("json"):
+        return [], None, 0, f"接口未返回 JSON（{box.get('err', '未知')}）"
+
+    try:
+        data = json.loads(box["json"])["data"]
+    except Exception as e:
+        return [], None, 0, f"接口返回不是 JSON：{type(e).__name__}"
+    records = data.get("records", []) or []
+    declared_n = data.get("total")
+
+    fresh, seen = [], set()
+    for it in records:
+        title = re.sub(r"\s+", " ", (it.get("title") or "")).strip()
+        if len(title) < 8:
+            continue
+        # 只有指导原则库的 fclass 标注了「生物制品」，可用官方分类精确筛；
+        # 发布通告、征求意见的 fclass 恒为「通知公告」「征求意见」，靠标题关键词筛
+        # （由 apply_filters 的 bio_only 用 BIO_RE 统一处理）。
+        if api == "zdyz":
+            fclass = it.get("fclass") or ""
+            if CDE_BIO_CLASS not in fclass:
+                continue
+        # issueDate 格式不统一：getDomesticGuideList 返回 20261207，
+        # getOpinionList 返回 2026-11-13。统一只取数字再切分，兼容两者。
+        digits = re.sub(r"\D", "", (it.get("issueDate") or ""))
+        date = f"{digits[:4]}-{digits[4:6]}-{digits[6:8]}" if len(digits) >= 8 else ""
+        if it.get("externalLinks"):
+            url = it["externalLinks"]
+        else:
+            code = it.get("zdyzIdCODE") or ""
+            page_path = "opinioninfopage" if api == "zqyj" else "domesticinfopage"
+            url = f"https://www.cde.org.cn/zdyz/{page_path}?zdyzIdCODE={code}" if code else ""
+        if not url or url in known or url in seen:
+            continue
+        seen.add(url)
+        fresh.append({"title": title, "date": date, "docno": "", "url": url,
+                      "col": col["key"], "col_name": col["name"], "level": col["level"]})
+    return fresh, declared_n, 1, ""
+
+
+def crawl_nmpa_search(col, known, mode, sess):
+    """NMPA 站内搜索：按生物制品关键词检索，结果在渲染后的 DOM 里。
+    真实条目形如 <a href="http..." class="fontlan" title="标题">，JS 模板里的
+    单引号占位不算。多个关键词合并，按 URL 去重。"""
+    from urllib.parse import quote
+    base = col["url"]
+    fresh, seen, failed = [], set(), []
+    for kw in col["keywords"]:
+        u = base + quote(kw)
+        html = ""
+        for _ in range(4):
+            p = sess.fetch(u, timeout=45000)
+            h = p.html_content if hasattr(p, "html_content") else str(p.body)
+            if len(h) > 50000:
+                html = h
+                break
+            time.sleep(1.5)
+        if not html:
+            failed.append(kw)
+            continue
+        i = html.find('<div id="results">')
+        seg = html[i:] if i >= 0 else html
+        for url, title in re.findall(
+                r'<a href="(https?://[^"]+)"[^>]*class="fontlan"[^>]*title="([^"]+)"', seg):
+            title = re.sub(r"\s+", " ", title).strip()
+            if len(title) < 8 or url in known or url in seen:
+                continue
+            seen.add(url)
+            fresh.append({"title": title, "date": "", "docno": "", "url": url,
+                          "col": col["key"], "col_name": col["name"], "level": col["level"]})
+        time.sleep(0.3)
+    err = f"关键词 {'/'.join(failed)} 搜索失败" if failed else ""
+    return fresh, len(fresh), len(col["keywords"]), err
 
 
 def crawl(col, known, mode, sess):
@@ -435,6 +602,10 @@ def crawl(col, known, mode, sess):
         return crawl_beijing(col, known, mode)
     if col["kind"] == "zj_jpaas":
         return crawl_zj(col, known, mode)
+    if col["kind"] == "cde_api":
+        return crawl_cde(col, known, mode, sess)
+    if col["kind"] == "nmpa_search":
+        return crawl_nmpa_search(col, known, mode, sess)
 
     get = (lambda u: fetch_scrapling(sess, u)) if col["kind"] == "scrapling" else fetch_urllib
     # 广东的列表结构是 <li><h4><a title=…>，其他站是普通 <li><a>
@@ -526,7 +697,7 @@ def main():
             return 2
 
     sess = None
-    if any(c["kind"] == "scrapling" for c in cols):
+    if any(c["kind"] in ("scrapling", "cde_api", "nmpa_search") for c in cols):
         try:
             from scrapling.fetchers import StealthySession
             sess = StealthySession(headless=True)
@@ -545,8 +716,14 @@ def main():
             new, dec, pages, err = crawl(col, known, mode, sess)
             raw_n = len(new)
             new = apply_filters(col, new)
+            # 领域标记：生物制品栏目写 bio，其余（器械）写 device
+            domain = col.get("domain", "device")
+            for it in new:
+                it["domain"] = domain
             if col.get("device_only"):
                 log(f"   抓到 {raw_n} 条 → 器械相关 {len(new)} 条")
+            elif col.get("bio_only") or col.get("domain") == "bio":
+                log(f"   抓到 {raw_n} 条 → 生物制品相关 {len(new)} 条")
             total_new += len(new)
             if new:
                 with open(data, "a", encoding="utf-8") as f:
@@ -555,7 +732,8 @@ def main():
                         known.add(it["url"])
             report.append(dict(name=col["name"], key=col["key"], new=len(new),
                                dec=dec, pages=pages, err=err,
-                               filtered=bool(col.get("device_only")), raw=raw_n))
+                               filtered=bool(col.get("device_only") or col.get("bio_only")
+                                             or col.get("domain") == "bio"), raw=raw_n))
             flag = "" if not err else f"  ⚠ {err}"
             log(f"   新增 {len(new)} 条｜官方声明 {dec if dec is not None else '未标注'}｜共 {pages} 页{flag}")
     finally:
@@ -582,7 +760,8 @@ def main():
         n = lib.get(r["key"], 0)
         dec = r["dec"]
         if r.get("filtered"):
-            verdict = f"—（栏目共抓到 {r['raw']} 条，器械相关 {r['new']} 条）"
+            label = "生物制品相关" if r["key"].split("_")[0] in ("cde", "nmpa") and "bio" in r["key"] else "器械相关"
+            verdict = f"—（栏目共抓到 {r['raw']} 条，{label} {r['new']} 条）"
         elif dec is None:
             verdict = "—"
         elif n == dec:
