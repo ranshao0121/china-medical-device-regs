@@ -323,21 +323,40 @@ def is_result_notice(title):
     return bool(RESULT_NOTICE.search(title))
 
 
+# 监管动态按标题分领域：器械 / 生物制品（药品大类归生物制品侧，化妆品/食品剔掉）
+DEVICE_NOTICE_RE = re.compile(r"器械|医用|体外诊断|UDI|唯一标识|植入|敷料|诊断试剂|义齿|假肢")
+BIO_NOTICE_RE = re.compile(
+    r"生物制品|疫苗|血液制品|单抗|抗体|细胞治疗|基因治疗|重组蛋白|生物类似药|"
+    r"生物科技|生物医药|生物技术|生物制药|制药|药业|药品|胰岛素|干扰素|"
+    r"菌苗|类毒素|微生态|多肽")
+NOTICE_OTHER_RE = re.compile(r"妆罚|化妆|牙膏|保健食品|食品|日用品")
+
+
 def is_device_notice(r):
-    """省局的处罚栏目里混着药品、化妆品，只留器械相关"""
+    """监管动态相关性：剔掉化妆品/食品等无关领域，器械+生物制品(药品)都留"""
     t = r.get("Title", "")
-    if re.search(r"妆罚|化妆品|牙膏|保健食品|食品", t):
+    if NOTICE_OTHER_RE.search(t):
         return False
-    if re.search(r"药罚|药品行政处罚|药品经营|药品生产", t):
-        return False
-    if re.search(r"器械|医用|体外诊断|UDI|植入|敷料|诊断试剂", t):
+    if DEVICE_NOTICE_RE.search(t) or BIO_NOTICE_RE.search(t):
         return True
-    # 国家局那几个源本身就是器械专栏
+    # 国家局/省局监管栏目里的处置通告，兜底保留（如无产品名的飞检结果）
     return r.get("Region", "").startswith("国家局")
 
 
+def notice_domain(r):
+    """监管动态按标题判领域：器械 device / 生物制品 bio"""
+    t = r.get("Title", "")
+    if BIO_NOTICE_RE.search(t) and not DEVICE_NOTICE_RE.search(t):
+        return "bio"
+    # 来源栏目兜底
+    src = r.get("SourceName", "")
+    if "生物制品" in src or "药品" in src:
+        return "bio"
+    return "device"
+
+
 def load_notice():
-    """从 notice-watch 的命中表里读监管动态，只留四类、只要器械、只要 12 个月内"""
+    """从 notice-watch 的命中表里读监管动态，只留四类、器械+生物制品、12 个月内"""
     if not os.path.isdir(NOTICE_DIR):
         print(f"  ⚠ 监管动态：找不到命中表目录 {NOTICE_DIR}")
         print(f"     页面会缺飞行检查/行政处罚等通报 —— 请先跑 notice_watch.py")
@@ -373,12 +392,13 @@ def load_notice():
         region = (r.get("Region") or "").replace("国家局 NMPA", "国家局").strip()
         prov = re.sub(r"(省|市)$", "", region) if region not in ("国家局",) else ""
         label = "飞行检查" if hit == "飞检" else ("停产整改 · 注销" if hit == "注册证注销" else hit)
+        _domain = notice_domain(r)
         out.append({
             "title": raw_title,
             "date": d,
             "docno": "",
             "url": r.get("DetailUrl", "").strip(),
-            "domain": "device",
+            "domain": _domain,
             "col": "notice_" + hit,
             "col_name": "监管动态-" + label,
             "level": label,
@@ -386,7 +406,7 @@ def load_notice():
             "status": "现行",
             "org": region,
             "dtype": label,
-            "topics": [],
+            "topics": topics_of(raw_title, _domain),
             "lv": label,
             "source": "省级" if prov else "国家",
             "prov": prov,
